@@ -1,4 +1,7 @@
+#ifdef DEBUG
+#include <stdarg.h>
 #include <stdio.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <switch.h>
@@ -7,7 +10,8 @@
 
 #pragma region vars
 
-// HERE IS 
+// ====================================00
+//      HERE IS THE BUTTON COMBINATION 
 const u64 COMBO = HidNpadButton_L | HidNpadButton_R | HidNpadButton_Down;
 
 u32 __nx_applet_type = AppletType_None;
@@ -21,10 +25,10 @@ size_t __nx_heap_size = 0x200000;
 #define IMG_H     36
 #define IMG_PITCH 256
 #define IMG_SIZE  0x3000
-#define COLOR     RGBA8(212, 160, 32, 50)
+#define COLOR     RGBA8(212, 160, 32, 0)
 #define TICK_NS    20000000ULL
-
 #define WAIT_TICKS 150  // 3s
+#define DOCK_WAIT_NS 6000000000ULL // 6s. still in debug
 
 typedef struct {
     u32 slot, base_image_id;
@@ -56,10 +60,45 @@ typedef struct {
 void __appInit(void) {}
 void __appExit(void) {}
 
-static bool step(FILE *f, const char *name, Result rc)
+#ifdef DEBUG // make DEBUG=1
+#define LOG_PATH "sdmc:/kaihen/plugins/nightx2/log.txt"
+
+static void log_init(void)
 {
-    fprintf(f, "%s %s 0x%x\n", name, R_SUCCEEDED(rc) ? "ok" : "fail", rc);
-    fflush(f);
+    if (R_FAILED(fsInitialize()) || R_FAILED(fsdevMountSdmc()))
+        return;
+    FILE *f = fopen(LOG_PATH, "w");
+    if (f)
+        fclose(f);
+}
+
+// open and close logfile every time it writes lines 
+// so we dont lose the log when the system crashes
+//  (believe me, it will happen at some point)
+
+__attribute__((format(printf, 1, 2)))
+static void log_line(const char *fmt, ...)
+{
+    FILE *f = fopen(LOG_PATH, "a");
+    if (!f)
+        return;
+    va_list args;
+    va_start(args, fmt);
+    fprintf(f, "[%lu ms] ", armTicksToNs(armGetSystemTick()) / 1000000);
+    vfprintf(f, fmt, args);
+    va_end(args);
+    fclose(f);
+}
+#define LOG(...) log_line(__VA_ARGS__)
+#else // ONLY FOR DEBUG BUILDS, release doesnt log
+#define log_init() ((void)0)
+#define LOG(...)   ((void)0)
+#endif
+
+static inline bool step(const char *name, Result rc)
+{
+    (void)name; // no use in release
+    LOG("%s %s 0x%x\n", name, R_SUCCEEDED(rc) ? "ok" : "fail", rc);
     return R_SUCCEEDED(rc);
 }
 
@@ -135,17 +174,17 @@ static Result route(TipcService *m2, const char *screen, u64 id)
     return tipcDispatchIn(m2, 521, in);
 }
 
-static bool set_route(FILE *f, TipcService *m2, u64 pid)
+static bool set_route(TipcService *m2, u64 pid)
 {
     const u32 mode = pid ? 2 : 1;
-    fprintf(f, "pid %lu\n", pid);
-    if (pid && !step(f, "screen0", route(m2, "screen0", pid)))
+    LOG("pid %lu\n", pid);
+    if (pid && !step("screen0", route(m2, "screen0", pid)))
         return false;
-    return step(f, pid ? "enable" : "disable", tipcDispatchIn(m2, 526, mode));
+    return step(pid ? "enable" : "disable", tipcDispatchIn(m2, 526, mode));
 }
 
 // debug aun. true si cambio el dock y hay que crear la capa otra vez.
-static bool filter_loop(FILE *f, TipcService *m2, PadState *pad)
+static bool filter_loop(TipcService *m2, PadState *pad)
 {
     HidHomeButtonState home;
     HidSleepButtonState power;
@@ -154,8 +193,10 @@ static bool filter_loop(FILE *f, TipcService *m2, PadState *pad)
     u64 app = app_pid(), shown = 0;
     int wait = 0, held = 0;
     bool remake = false;
+    bool handheld = padIsHandheld(pad);
+    u8 pads = pad->active_id_mask;
 
-    fprintf(f, "dock %d\n", dock);
+    LOG("dock %d\n", dock);
     //se masca la tragedia
     for (u32 i = 0; !combo_pressed(pad); i++) {
         const bool home_down = hidGetHomeButtonStates(&home, 1) == 1 && home.buttons;
@@ -163,20 +204,26 @@ static bool filter_loop(FILE *f, TipcService *m2, PadState *pad)
         held = home_down ? held + 1 : 0;
 
         if (held >= 25 || (hidGetSleepButtonStates(&power, 1) == 1 && power.buttons)) {
-            fputs(held ? "home largo\n" : "power\n", f);
+            LOG(held ? "home largo\n" : "power\n");
             break;
         }
-        if (i % 50 == 49) {
+        if (i % 25 == 24) {
             const int now = dock_mode();
             if (dock >= 0 && now >= 0 && now != dock) {
-                fputs("cambio de dock\n", f);
+                LOG("cambio de dock\n");
                 remake = true;
                 break;
             }
         }
 
         const u64 now = i % 10 ? app : app_pid();
-        if (home_down || capture_down || now != app)
+        // Si cambian los mandos puede ser el dock: el filtro se aparta antes de que cambie la pantalla.
+        const bool pads_changed = padIsHandheld(pad) != handheld || pad->active_id_mask != pads;
+        handheld = padIsHandheld(pad);
+        pads = pad->active_id_mask;
+        if (pads_changed)
+            LOG("mandos: portatil %d mascara 0x%x\n", handheld, pads);
+        if (home_down || capture_down || pads_changed || now != app)
             wait = WAIT_TICKS;
         app = now;
 
@@ -189,36 +236,36 @@ static bool filter_loop(FILE *f, TipcService *m2, PadState *pad)
         }
         if (want != shown) {
             shown = want;
-            if (!set_route(f, m2, want))
+            if (!set_route(m2, want))
                 break;
         }
         svcSleepThread(TICK_NS);
     }
     if (shown)
-        set_route(f, m2, 0);
+        set_route(m2, 0);
     return remake;
 }
 
-static bool run_filter(FILE *f, PadState *pad)
+static bool run_filter(PadState *pad)
 {
     TipcService root = {0}, m2 = {0};
     Handle h = INVALID_HANDLE;
     const u32 selector = 0x8001;
     bool remake = false;
 
-    if (!step(f, "pm", pmdmntInitialize()))
+    if (!step("pm", pmdmntInitialize()))
         return false;
-    if (!step(f, "pdm", pdmqryInitialize()))
+    if (!step("pdm", pdmqryInitialize()))
         goto close_pm;
-    if (!step(f, "m2 sm", smGetServiceOriginal(&h, smEncodeName("vi2:m2"))))
+    if (!step("m2 sm", smGetServiceOriginal(&h, smEncodeName("vi2:m2"))))
         goto close_pdm;
     tipcCreate(&root, h);
-    if (!step(f, "m2", tipcDispatchIn(&root, 1, selector, .out_num_objects = 1, .out_objects = &m2)))
+    if (!step("m2", tipcDispatchIn(&root, 1, selector, .out_num_objects = 1, .out_objects = &m2)))
         goto close_root;
 
-    if (step(f, "screen1", route(&m2, "screen1", CLIENT_ID)) &&
-        step(f, "screen2", route(&m2, "screen2", CLIENT_ID)))
-        remake = filter_loop(f, &m2, pad);
+    if (step("screen1", route(&m2, "screen1", CLIENT_ID)) &&
+        step("screen2", route(&m2, "screen2", CLIENT_ID)))
+        remake = filter_loop(&m2, pad);
 
     tipcClose(&m2);
 close_root:
@@ -230,7 +277,7 @@ close_pm:
     return remake;
 }
 
-static bool show_filter(FILE *f, PadState *pad)
+static bool show_filter(PadState *pad)
 {
     bool remake = false;
     TipcService root = {0}, grv = {0}, uqs = {0};
@@ -239,25 +286,25 @@ static bool show_filter(FILE *f, PadState *pad)
     u64 key = PROC_KEY, layer = LAYER_ID, display = smServiceNameToU64(smEncodeName("overlay"));
     const u64 endpoint = smServiceNameToU64(smEncodeName("default"));
 
-    if (!step(f, "sm", smGetServiceOriginal(&h, smEncodeName("vi2:v"))))
+    if (!step("sm", smGetServiceOriginal(&h, smEncodeName("vi2:v"))))
         return false;
     tipcCreate(&root, h);
-    if (!step(f, "grv", tipcDispatchIn(&root, 1, selector, .out_num_objects = 1, .out_objects = &grv)))
+    if (!step("grv", tipcDispatchIn(&root, 1, selector, .out_num_objects = 1, .out_objects = &grv)))
         goto close_root;
 
     tipcDispatchIn(&grv, 322, key);  // drop key if kaihen reloads. otherwise fails but doesnt matter.
 
     const struct { u64 key; u32 mode; } __attribute__((packed)) bind = { key, 0 };
-    if (!step(f, "bind", tipcDispatchIn(&grv, 321, bind, .in_num_handles = 1, .in_handles = { CUR_PROCESS_HANDLE })))
+    if (!step("bind", tipcDispatchIn(&grv, 321, bind, .in_num_handles = 1, .in_handles = { CUR_PROCESS_HANDLE })))
         goto close_grv;
 
     const struct { u64 id, flags; } client = { CLIENT_ID, 0 };
-    if (!step(f, "client", tipcDispatchInOut(&grv, 101, client, slot, .out_num_objects = 1, .out_objects = &uqs)))
+    if (!step("client", tipcDispatchInOut(&grv, 101, client, slot, .out_num_objects = 1, .out_objects = &uqs)))
         goto unbind;
 
     u32 *img = aligned_alloc(0x1000, IMG_SIZE);
     if (!img) {
-        fputs("mem fail\n", f);
+        LOG("mem fail\n");
         goto destroy_client;
     }
     for (u32 i = 0; i < IMG_SIZE / 4; i++)
@@ -265,7 +312,7 @@ static bool show_filter(FILE *f, PadState *pad)
     armDCacheFlush(img, IMG_SIZE);
 
     const struct { u64 key, addr, size; } map = { key, (u64)img, IMG_SIZE };
-    if (!step(f, "nvmap", tipcDispatchInOut(&grv, 323, map, nvmap))) {
+    if (!step("nvmap", tipcDispatchInOut(&grv, 323, map, nvmap))) {
         free(img);
         goto destroy_client;
     }
@@ -281,63 +328,63 @@ static bool show_filter(FILE *f, PadState *pad)
     memcpy(reg.desc, &size_desc, 8);
     memcpy(reg.desc + 0x0C, &stride, 4);
     memcpy(reg.desc + 0x18, plane, 16);
-    if (!step(f, "image", tipcDispatchIn(&grv, 241, reg)))
+    if (!step("image", tipcDispatchIn(&grv, 241, reg)))
         goto free_nvmap;
 
-    if (!step(f, "slots", tipcDispatchOut(&uqs, 3, max_slot)) ||
-        !step(f, "limit", tipcDispatchOut(&uqs, 1, limit)))
+    if (!step("slots", tipcDispatchOut(&uqs, 3, max_slot)) ||
+        !step("limit", tipcDispatchOut(&uqs, 1, limit)))
         goto free_nvmap;
     if (limit > 0x3ff)
         limit = 0x3ff;
-    if (!step(f, "event", tipcDispatchIn(&uqs, 11, limit,
+    if (!step("event", tipcDispatchIn(&uqs, 11, limit,
             .out_handle_attrs = { SfOutHandleAttr_HipcCopy }, .out_handles = &event)))
         goto free_nvmap;
 
     const struct { u64 name; u32 notif; } __attribute__((packed)) open = { display, 1 };
-    if (!step(f, "display", tipcDispatchIn(&uqs, 101, open)))
+    if (!step("display", tipcDispatchIn(&uqs, 101, open)))
         goto close_event;
 
     const struct { u64 id; u32 destroyed, available; } create = { layer, 2, 3 };
-    if (!step(f, "layer", tipcDispatchIn(&uqs, 201, create)))
+    if (!step("layer", tipcDispatchIn(&uqs, 201, create)))
         goto close_display;
 
     const struct { u64 id, display; } attach = { layer, display };
-    if (!step(f, "attach", tipcDispatchIn(&uqs, 251, attach)))
+    if (!step("attach", tipcDispatchIn(&uqs, 251, attach)))
         goto close_layer;
 
     const struct { u64 display, endpoint, layer; } select = { display, endpoint, layer };
-    if (step(f, "select", tipcDispatchIn(&uqs, 111, select))) {
+    if (step("select", tipcDispatchIn(&uqs, 111, select))) {
         PresentIn in = { .layer = layer, .slot = 0, .image_id = 1 };
         PresentOut out = {0};
         vi2MakeBasicPresentOptions(&in.options, IMG_W, IMG_H, armGetSystemTick());
-        if (step(f, "present", tipcDispatchInOut(&uqs, 229, in, out)))
-            remake = run_filter(f, pad);
+        if (step("present", tipcDispatchInOut(&uqs, 229, in, out)))
+            remake = run_filter(pad);
 
         const struct { u64 display, endpoint; } clear = { display, endpoint };
-        step(f, "clear", tipcDispatchIn(&uqs, 112, clear));
+        step("clear", tipcDispatchIn(&uqs, 112, clear));
     }
-    step(f, "detach", tipcDispatchIn(&uqs, 252, layer));
+    step("detach", tipcDispatchIn(&uqs, 252, layer));
 
 close_layer:
-    step(f, "close layer", tipcDispatchIn(&uqs, 202, layer));
+    step("close layer", tipcDispatchIn(&uqs, 202, layer));
 close_display:
-    step(f, "close display", tipcDispatchIn(&uqs, 102, display));
+    step("close display", tipcDispatchIn(&uqs, 102, display));
 close_event:
     svcCloseHandle(event);
 free_nvmap:;
     const struct { u64 key; u32 id; } __attribute__((packed)) unmap = { key, nvmap };
-    if (step(f, "free nvmap", tipcDispatchIn(&grv, 324, unmap)))
+    if (step("free nvmap", tipcDispatchIn(&grv, 324, unmap)))
         free(img);
 destroy_client:
-    step(f, "destroy client", tipcDispatchIn(&grv, 102, slot));
+    step("destroy client", tipcDispatchIn(&grv, 102, slot));
     tipcClose(&uqs);
 unbind:
-    step(f, "unbind", tipcDispatchIn(&grv, 322, key));
+    step("unbind", tipcDispatchIn(&grv, 322, key));
 close_grv:
     tipcClose(&grv);
 close_root:
     tipcClose(&root);
-    fputs("fin\n", f);
+    LOG("fin\n");
     return remake;
 }
 
@@ -351,7 +398,7 @@ int main(void)
     if (R_FAILED(rc))
         return rc;
 
-    bool fs_ok = R_SUCCEEDED(fsInitialize()) && R_SUCCEEDED(fsdevMountSdmc());
+    log_init();
     bool hid_ok = R_SUCCEEDED(hidInitialize());
 
     PadState pad;
@@ -366,16 +413,13 @@ int main(void)
 
     svcSignalEvent(ready);
 
-    // debugging aun
+    LOG("arranque hid %d botones %d color 0x%08x\n", hid_ok, sys_ok, (u32)COLOR);
+
     while (true) {
-        if (fs_ok && hid_ok && combo_pressed(&pad)) {
-            FILE *f = fopen("sdmc:/kaihen/plugins/nightx2/vi2.txt", "w");
-            if (f) {
-                if (step(f, "botones", sys_ok ? 0 : MAKERESULT(Module_Libnx, LibnxError_NotInitialized)))
-                    while (show_filter(f, &pad))
-                        svcSleepThread(2500000000ULL);
-                fclose(f);
-            }
+        if (hid_ok && sys_ok && combo_pressed(&pad)) {
+            LOG("combo\n");
+            while (show_filter(&pad))
+                svcSleepThread(DOCK_WAIT_NS);
         }
         svcSleepThread(50000000ULL);
     }

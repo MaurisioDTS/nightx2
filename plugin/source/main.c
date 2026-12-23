@@ -24,8 +24,6 @@ size_t __nx_heap_size = 0x200000;
 #define COLOR     RGBA8(212, 160, 32, 90)
 #define TICK_NS    20000000ULL
 
-//debug
-#define TEST_TICKS 6000 // 6000x20ms = 2min
 #define WAIT_TICKS 150  // 3s
 
 typedef struct {
@@ -158,7 +156,8 @@ static bool filter_loop(FILE *f, TipcService *m2, PadState *pad)
     bool remake = false;
 
     fprintf(f, "dock %d\n", dock);
-    for (int i = 0; i < TEST_TICKS && !combo_pressed(pad); i++) {
+    //se masca la tragedia
+    for (u32 i = 0; !combo_pressed(pad); i++) {
         const bool home_down = hidGetHomeButtonStates(&home, 1) == 1 && home.buttons;
         const bool capture_down = hidGetCaptureButtonStates(&capture, 1) == 1 && capture.buttons;
         held = home_down ? held + 1 : 0;

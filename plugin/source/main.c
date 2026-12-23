@@ -25,7 +25,14 @@ size_t __nx_heap_size = 0x200000;
 #define IMG_H     36
 #define IMG_PITCH 256
 #define IMG_SIZE  0x3000
-#define COLOR     RGBA8(212, 160, 32, 0)
+
+// ================
+//  tint here!!!!1!
+#define COLOR     RGBA8(120, 72, 0, 48)
+// the alpha controlls the intensity of the filter.
+// be aware: alpha on 0 will disable the tint and 128 or higher will put a giant orange square on your screen.
+// 48 is a nice value atleast for me. the other 
+
 #define TICK_NS    20000000ULL
 #define WAIT_TICKS 150  // 3s
 #define DOCK_WAIT_NS 6000000000ULL // 6s. still in debug
@@ -307,8 +314,14 @@ static bool show_filter(PadState *pad)
         LOG("mem fail\n");
         goto destroy_client;
     }
+    // premultiplied alpha for vi2
+    const u32 a = (u32)(COLOR) >> 24;
+    const u32 px = RGBA8(((COLOR) & 0xff) * a / 255,
+                         (((COLOR) >> 8) & 0xff) * a / 255,
+                         (((COLOR) >> 16) & 0xff) * a / 255,
+                         a);
     for (u32 i = 0; i < IMG_SIZE / 4; i++)
-        img[i] = COLOR;
+        img[i] = px;
     armDCacheFlush(img, IMG_SIZE);
 
     const struct { u64 key, addr, size; } map = { key, (u64)img, IMG_SIZE };

@@ -245,6 +245,8 @@ static bool show_filter(FILE *f, PadState *pad)
     if (!step(f, "grv", tipcDispatchIn(&root, 1, selector, .out_num_objects = 1, .out_objects = &grv)))
         goto close_root;
 
+    tipcDispatchIn(&grv, 322, key);  // drop key if kaihen reloads. otherwise fails but doesnt matter.
+
     const struct { u64 key; u32 mode; } __attribute__((packed)) bind = { key, 0 };
     if (!step(f, "bind", tipcDispatchIn(&grv, 321, bind, .in_num_handles = 1, .in_handles = { CUR_PROCESS_HANDLE })))
         goto close_grv;

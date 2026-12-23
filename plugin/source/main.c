@@ -5,13 +5,15 @@
 #include <switch2/services/vi2.h>
 #include <kaihen/plugin.h>
 
+#pragma region vars
+
+// HERE IS 
+const u64 COMBO = HidNpadButton_L | HidNpadButton_R | HidNpadButton_Down;
+
 u32 __nx_applet_type = AppletType_None;
 size_t __nx_heap_size = 0x200000;
 
-void __appInit(void) {}
-void __appExit(void) {}
-
-// Secuencia vi2 adaptada de libultrahand (vi2_surface.cpp), (c) 2026 ppkantorski, GPLv2.
+// vi2 de libultrahand (vi2_surface.cpp), (c) 2026 ppkantorski, GPLv2.
 #define CLIENT_ID 0x4E58324EULL
 #define PROC_KEY  0x4E58324E00000001ULL
 #define LAYER_ID  0x4E58324E00000001ULL
@@ -20,7 +22,11 @@ void __appExit(void) {}
 #define IMG_PITCH 256
 #define IMG_SIZE  0x3000
 #define COLOR     RGBA8(212, 160, 32, 90)
-#define TEST_TICKS 200 // 200 x 50 ms = 10 s
+#define TICK_NS    20000000ULL
+
+//debug
+#define TEST_TICKS 6000 // 6000x20ms = 2min
+#define WAIT_TICKS 150  // 3s
 
 typedef struct {
     u32 slot, base_image_id;
@@ -45,6 +51,13 @@ typedef struct {
     Vi2Dependency release;
 } PresentOut;
 
+#pragma endregion
+
+#pragma region fnuctions
+
+void __appInit(void) {}
+void __appExit(void) {}
+
 static bool step(FILE *f, const char *name, Result rc)
 {
     fprintf(f, "%s %s 0x%x\n", name, R_SUCCEEDED(rc) ? "ok" : "fail", rc);
@@ -54,21 +67,68 @@ static bool step(FILE *f, const char *name, Result rc)
 
 static bool combo_pressed(PadState *pad)
 {
-    const u64 combo = HidNpadButton_L | HidNpadButton_R | HidNpadButton_Down;
     padUpdate(pad);
-    return (padGetButtons(pad) & combo) == combo && (padGetButtonsDown(pad) & combo);
+    return (padGetButtons(pad) & COMBO) == COMBO && (padGetButtonsDown(pad) & COMBO);
 }
 
-static u64 screen_pid(void)
+static bool app_in_front(u64 pid) // false = juego abierto pero no esta delante
+{
+    static s32 seen = -1;
+    static u64 seen_pid = 0;
+    static bool front = true;
+    PdmPlayEvent ev[16];
+    s32 total = 0, first = 0, last = 0, n = 0;
+    u64 tid = 0;
+
+    if (R_FAILED(pdmqryGetAvailablePlayEventRange(&total, &first, &last)) || total <= 0)
+        return front;
+    if (last == seen && pid == seen_pid)
+        return front;
+    if (R_FAILED(pmdmntGetProgramId(&tid, pid)))
+        return front;
+    if (pid != seen_pid)
+        front = true;
+    if (R_FAILED(pdmqryQueryPlayEvent(last - 15 < first ? first : last - 15, ev, 16, &n)))
+        return front;
+    seen = last;
+    seen_pid = pid;
+
+    for (s32 i = n - 1; i >= 0; i--) {
+        const u64 id = ((u64)ev[i].event_data.applet.program_id[0] << 32) | ev[i].event_data.applet.program_id[1];
+        if (ev[i].play_event_type != PdmPlayEventType_Applet ||
+            ev[i].event_data.applet.applet_id != AppletId_application ||
+            (id != tid && id != (tid & ~0xFFFULL)))
+            continue;
+        const u8 type = ev[i].event_data.applet.event_type;
+        front = type == PdmAppletEventType_Launch || type == PdmAppletEventType_InFocus;
+        break;
+    }
+    return front;
+}
+
+static u64 app_pid(void)
 {
     u64 pid = 0;
-    if (R_SUCCEEDED(pmdmntGetApplicationProcessId(&pid)) && pid)
-        return pid;
+    return R_SUCCEEDED(pmdmntGetApplicationProcessId(&pid)) ? pid : 0;
+}
+
+static u64 home_pid(void)
+{
+    u64 pid = 0;
     if (R_SUCCEEDED(pmdmntGetProcessId(&pid, 0x0400000000000072ULL)) && pid)
         return pid;
-    if (R_SUCCEEDED(pmdmntGetProcessId(&pid, 0x0400000000001000ULL)))
-        return pid;
-    return 0;
+    return R_SUCCEEDED(pmdmntGetProcessId(&pid, 0x0400000000001000ULL)) ? pid : 0;
+}
+
+static int dock_mode(void)
+{
+    Service apm;
+    u32 mode = 0;
+    if (R_FAILED(smGetService(&apm, "apm")))
+        return -1;
+    Result rc = serviceDispatchOut(&apm, 1, mode);
+    serviceClose(&apm);
+    return R_SUCCEEDED(rc) ? (int)mode : -1;
 }
 
 static Result route(TipcService *m2, const char *screen, u64 id)
@@ -77,44 +137,103 @@ static Result route(TipcService *m2, const char *screen, u64 id)
     return tipcDispatchIn(m2, 521, in);
 }
 
-static void show_until_off(FILE *f, PadState *pad)
+static bool set_route(FILE *f, TipcService *m2, u64 pid)
+{
+    const u32 mode = pid ? 2 : 1;
+    fprintf(f, "pid %lu\n", pid);
+    if (pid && !step(f, "screen0", route(m2, "screen0", pid)))
+        return false;
+    return step(f, pid ? "enable" : "disable", tipcDispatchIn(m2, 526, mode));
+}
+
+// debug aun. true si cambio el dock y hay que crear la capa otra vez.
+static bool filter_loop(FILE *f, TipcService *m2, PadState *pad)
+{
+    HidHomeButtonState home;
+    HidSleepButtonState power;
+    HidCaptureButtonState capture;
+    const int dock = dock_mode();
+    u64 app = app_pid(), shown = 0;
+    int wait = 0, held = 0;
+    bool remake = false;
+
+    fprintf(f, "dock %d\n", dock);
+    for (int i = 0; i < TEST_TICKS && !combo_pressed(pad); i++) {
+        const bool home_down = hidGetHomeButtonStates(&home, 1) == 1 && home.buttons;
+        const bool capture_down = hidGetCaptureButtonStates(&capture, 1) == 1 && capture.buttons;
+        held = home_down ? held + 1 : 0;
+
+        if (held >= 25 || (hidGetSleepButtonStates(&power, 1) == 1 && power.buttons)) {
+            fputs(held ? "home largo\n" : "power\n", f);
+            break;
+        }
+        if (i % 50 == 49) {
+            const int now = dock_mode();
+            if (dock >= 0 && now >= 0 && now != dock) {
+                fputs("cambio de dock\n", f);
+                remake = true;
+                break;
+            }
+        }
+
+        const u64 now = i % 10 ? app : app_pid();
+        if (home_down || capture_down || now != app)
+            wait = WAIT_TICKS;
+        app = now;
+
+        u64 want = shown;
+        if (wait) {
+            wait--;
+            want = 0;
+        } else if (i % 25 == 0) {
+            want = !app ? home_pid() : app_in_front(app) ? app : 0;
+        }
+        if (want != shown) {
+            shown = want;
+            if (!set_route(f, m2, want))
+                break;
+        }
+        svcSleepThread(TICK_NS);
+    }
+    if (shown)
+        set_route(f, m2, 0);
+    return remake;
+}
+
+static bool run_filter(FILE *f, PadState *pad)
 {
     TipcService root = {0}, m2 = {0};
     Handle h = INVALID_HANDLE;
-    const u32 selector = 0x8001, enable = 2, disable = 1;
+    const u32 selector = 0x8001;
+    bool remake = false;
 
     if (!step(f, "pm", pmdmntInitialize()))
-        return;
-    u64 pid = screen_pid();
-    fprintf(f, "pid %lu\n", pid);
-    if (!pid || !step(f, "m2 sm", smGetServiceOriginal(&h, smEncodeName("vi2:m2"))))
+        return false;
+    if (!step(f, "pdm", pdmqryInitialize()))
         goto close_pm;
+    if (!step(f, "m2 sm", smGetServiceOriginal(&h, smEncodeName("vi2:m2"))))
+        goto close_pdm;
     tipcCreate(&root, h);
     if (!step(f, "m2", tipcDispatchIn(&root, 1, selector, .out_num_objects = 1, .out_objects = &m2)))
         goto close_root;
 
     if (step(f, "screen1", route(&m2, "screen1", CLIENT_ID)) &&
-        step(f, "screen2", route(&m2, "screen2", CLIENT_ID)) &&
-        step(f, "screen0", route(&m2, "screen0", pid))) {
-        if (step(f, "enable", tipcDispatchIn(&m2, 526, enable))) {
-            for (int i = 0; i < TEST_TICKS && !combo_pressed(pad); i++) {
-                u64 now = i % 5 ? pid : screen_pid();
-                if (now && now != pid && R_SUCCEEDED(route(&m2, "screen0", now)))
-                    pid = now;
-                svcSleepThread(50000000ULL);
-            }
-        }
-        step(f, "disable", tipcDispatchIn(&m2, 526, disable));
-    }
+        step(f, "screen2", route(&m2, "screen2", CLIENT_ID)))
+        remake = filter_loop(f, &m2, pad);
+
     tipcClose(&m2);
 close_root:
     tipcClose(&root);
+close_pdm:
+    pdmqryExit();
 close_pm:
     pmdmntExit();
+    return remake;
 }
 
-static void show_filter(FILE *f, PadState *pad)
+static bool show_filter(FILE *f, PadState *pad)
 {
+    bool remake = false;
     TipcService root = {0}, grv = {0}, uqs = {0};
     Handle h = INVALID_HANDLE, event = INVALID_HANDLE;
     u32 slot = 0, nvmap = 0, max_slot = 0, limit = 0, selector = 7;
@@ -122,7 +241,7 @@ static void show_filter(FILE *f, PadState *pad)
     const u64 endpoint = smServiceNameToU64(smEncodeName("default"));
 
     if (!step(f, "sm", smGetServiceOriginal(&h, smEncodeName("vi2:v"))))
-        return;
+        return false;
     tipcCreate(&root, h);
     if (!step(f, "grv", tipcDispatchIn(&root, 1, selector, .out_num_objects = 1, .out_objects = &grv)))
         goto close_root;
@@ -191,7 +310,7 @@ static void show_filter(FILE *f, PadState *pad)
         PresentOut out = {0};
         vi2MakeBasicPresentOptions(&in.options, IMG_W, IMG_H, armGetSystemTick());
         if (step(f, "present", tipcDispatchInOut(&uqs, 229, in, out)))
-            show_until_off(f, pad);
+            remake = run_filter(f, pad);
 
         const struct { u64 display, endpoint; } clear = { display, endpoint };
         step(f, "clear", tipcDispatchIn(&uqs, 112, clear));
@@ -218,8 +337,12 @@ close_grv:
 close_root:
     tipcClose(&root);
     fputs("fin\n", f);
+    return remake;
 }
 
+#pragma endregion
+
+// main (wow enserio?¿)
 int main(void)
 {
     Handle ready = INVALID_HANDLE;
@@ -236,13 +359,20 @@ int main(void)
         padInitializeDefault(&pad);
     }
 
+    bool sys_ok = R_SUCCEEDED(hidsysInitialize()) &&
+                  R_SUCCEEDED(hidsysActivateHomeButton()) &&
+                  R_SUCCEEDED(hidsysActivateSleepButton());
+
     svcSignalEvent(ready);
 
+    // debugging aun
     while (true) {
         if (fs_ok && hid_ok && combo_pressed(&pad)) {
             FILE *f = fopen("sdmc:/kaihen/plugins/nightx2/vi2.txt", "w");
             if (f) {
-                show_filter(f, &pad);
+                if (step(f, "botones", sys_ok ? 0 : MAKERESULT(Module_Libnx, LibnxError_NotInitialized)))
+                    while (show_filter(f, &pad))
+                        svcSleepThread(2500000000ULL);
                 fclose(f);
             }
         }

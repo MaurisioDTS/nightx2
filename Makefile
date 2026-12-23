@@ -10,13 +10,13 @@ TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libounce/switch2_rules
 
 #---------------------------------------------------------------------------------
-TARGET		:=	nx2-noche
+TARGET		:=	nightx2
 BUILD		:=	build
 SOURCES		:=	source
 INCLUDES	:=	source
 
-APP_TITLE	:=	NX2 Noche
-APP_AUTHOR	:=	Maurisio
+APP_TITLE	:=	nightx2
+APP_AUTHOR	:=	maurisio
 APP_VERSION	:=	0.1.0
 
 #---------------------------------------------------------------------------------
@@ -66,9 +66,12 @@ export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
 
 export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
-.PHONY: $(BUILD) clean all
+.PHONY: $(BUILD) clean all plugin
 
 all: $(BUILD)
+
+plugin:
+	@$(MAKE) --no-print-directory -C plugin
 
 $(BUILD):
 	@[ -d $@ ] || mkdir -p $@
@@ -77,6 +80,7 @@ $(BUILD):
 clean:
 	@echo clean ...
 	@rm -fr $(BUILD) $(TARGET).nro $(TARGET).nacp $(TARGET).elf $(TARGET).lst $(TARGET).map
+	@$(MAKE) --no-print-directory -C plugin clean
 
 #---------------------------------------------------------------------------------
 else

@@ -21,7 +21,7 @@ size_t __nx_heap_size = 0x200000;
 #define IMG_H     36
 #define IMG_PITCH 256
 #define IMG_SIZE  0x3000
-#define COLOR     RGBA8(212, 160, 32, 90)
+#define COLOR     RGBA8(212, 160, 32, 50)
 #define TICK_NS    20000000ULL
 
 #define WAIT_TICKS 150  // 3s

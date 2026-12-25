@@ -28,7 +28,7 @@ size_t __nx_heap_size = 0x200000;
 
 // ================
 //  tint here!!!!1!
-#define COLOR     RGBA8(120, 72, 0, 48)
+#define COLOR     RGBA8(120, 72, 0, 64)
 // the alpha controlls the intensity of the filter.
 // be aware: alpha on 0 will disable the tint and 128 or higher will put a giant orange square on your screen.
 // 48 is a nice value atleast for me. the other 

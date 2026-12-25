@@ -17,7 +17,6 @@ const u64 COMBO = HidNpadButton_L | HidNpadButton_R | HidNpadButton_Down;
 u32 __nx_applet_type = AppletType_None;
 size_t __nx_heap_size = 0x200000;
 
-// vi2 de libultrahand (vi2_surface.cpp), (c) 2026 ppkantorski, GPLv2.
 #define CLIENT_ID 0x4E58324EULL
 #define PROC_KEY  0x4E58324E00000001ULL
 #define LAYER_ID  0x4E58324E00000001ULL
@@ -37,28 +36,49 @@ size_t __nx_heap_size = 0x200000;
 #define WAIT_TICKS 150  // 3s
 #define DOCK_WAIT_NS 6000000000ULL // 6s. still in debug
 
+// 128-byte scanout descriptor sent with RegisterBuffer.
 typedef struct {
-    u32 slot, base_image_id;
-    u8 desc[128];
-    u32 flags, count;
-    u64 base_addr, end_addr;
-    u32 nvmap_id;
-    u64 extra;
-} __attribute__((packed)) RegisterImages;
-_Static_assert(sizeof(RegisterImages) == 172, "cmd 241 = 172 bytes");
+    u32 format;
+    u16 width_minus_one;
+    u16 height_minus_one;
+    u32 plane_offset;
+    u32 plane_bytes;
+    u64 plane_pitch;
+    u32 attr0;
+    u32 attr1;
+    u64 row_stride;
+    u8 reserved[128 - 40];
+} OverlayImageDesc;
+_Static_assert(sizeof(OverlayImageDesc) == 128, "overlay image desc");
 
 typedef struct {
-    u64 layer;
-    u32 slot, image_id;
+    u32 client;
+    u32 image_id;
+    OverlayImageDesc image;
+    u32 flags;
+    u32 count;
+    u64 map_begin;
+    u64 map_end;
+    u32 nvmap;
+    u64 reserved;
+} NX_PACKED Vi2BufferRegister;
+_Static_assert(sizeof(Vi2BufferRegister) == 172, "RegisterBuffer = 172 bytes");
+
+typedef struct {
+    u64 client;
+    u8 slot;
+    u8 pad[3];
+    u32 image_id;
     Vi2PresentOptions options;
     Vi2Dependency producer;
-} PresentIn;
-_Static_assert(sizeof(PresentIn) == 96, "cmd 229 = 96 bytes");
+} NX_PACKED Vi2PresentBuffer;
+_Static_assert(sizeof(Vi2PresentBuffer) == 96, "PresentClientBuffer = 96 bytes");
 
 typedef struct {
-    u64 slots;
+    u64 available;
     Vi2Dependency release;
-} PresentOut;
+} Vi2PresentReply;
+_Static_assert(sizeof(Vi2PresentReply) == 24, "PresentClientBuffer reply = 24 bytes");
 
 #pragma endregion
 
@@ -330,17 +350,24 @@ static bool show_filter(PadState *pad)
         goto destroy_client;
     }
 
-    RegisterImages reg = {
-        .slot = slot, .base_image_id = 1, .count = 1, .nvmap_id = nvmap,
-        .base_addr = (u64)nvmap << 32,
-        .end_addr = ((u64)nvmap << 32) | (IMG_SIZE - 1),
-    };
-    const u64 size_desc = 0x402ULL | ((u64)(IMG_W - 1) << 32) | ((u64)(IMG_H - 1) << 48);
-    const u32 stride = IMG_SIZE;
-    const u64 plane[2] = { 0xE4030601ULL, IMG_PITCH };
-    memcpy(reg.desc, &size_desc, 8);
-    memcpy(reg.desc + 0x0C, &stride, 4);
-    memcpy(reg.desc + 0x18, plane, 16);
+    OverlayImageDesc image;
+    memset(&image, 0, sizeof(image));
+    image.format = 0x402;
+    image.width_minus_one = IMG_W - 1;
+    image.height_minus_one = IMG_H - 1;
+    image.plane_bytes = IMG_SIZE;
+    image.attr0 = 0xE4030601;
+    image.row_stride = IMG_PITCH;
+
+    Vi2BufferRegister reg;
+    memset(&reg, 0, sizeof(reg));
+    reg.client = slot;
+    reg.image_id = 1;
+    memcpy(&reg.image, &image, sizeof(image));
+    reg.count = 1;
+    reg.nvmap = nvmap;
+    reg.map_begin = (u64)nvmap << 32;
+    reg.map_end = reg.map_begin | (IMG_SIZE - 1);
     if (!step("image", tipcDispatchIn(&grv, 241, reg)))
         goto free_nvmap;
 
@@ -367,9 +394,11 @@ static bool show_filter(PadState *pad)
 
     const struct { u64 display, endpoint, layer; } select = { display, endpoint, layer };
     if (step("select", tipcDispatchIn(&uqs, 111, select))) {
-        PresentIn in = { .layer = layer, .slot = 0, .image_id = 1 };
-        PresentOut out = {0};
-        vi2MakeBasicPresentOptions(&in.options, IMG_W, IMG_H, armGetSystemTick());
+        Vi2PresentOptions options;
+        Vi2PresentBuffer in = { .client = layer, .slot = 0, .image_id = 1 };
+        Vi2PresentReply out = {0};
+        vi2MakeBasicPresentOptions(&options, IMG_W, IMG_H, armGetSystemTick());
+        memcpy(&in.options, &options, sizeof(options));
         if (step("present", tipcDispatchInOut(&uqs, 229, in, out)))
             remake = run_filter(pad);
 

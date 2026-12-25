@@ -1,3 +1,11 @@
+// =================== acknowledgements ==================
+//   kaihen team for the plugin framework
+//   switch2brew for the switch2 tools (and no, not the ones from devkitpro)
+//   devkitpro team for the devkitpro tools (obviamente wtf)
+//   ppkantorski for his amazing inspitation from vi2_surface.cpp
+//   my switch2 for no bricking in the process :sob: :sob: 
+//   
+
 #ifdef DEBUG
 #include <stdarg.h>
 #include <stdio.h>

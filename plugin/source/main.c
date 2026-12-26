@@ -33,12 +33,17 @@ size_t __nx_heap_size = 0x200000;
 #define IMG_PITCH 256
 #define IMG_SIZE  0x3000
 
+#define TITLE_HOME_SYS 0x0400000000000072ULL
+#define TITLE_QLAUNCH  0x0400000000001000ULL
+#define VI2_SEL_OVERLAY 7
+#define VI2_SEL_MANAGER 0x8001
+
 // ================
 //  tint here!!!!1!
 #define COLOR     RGBA8(120, 72, 0, 64)
 // the alpha controlls the intensity of the filter.
 // be aware: alpha on 0 will disable the tint and 128 or higher will put a giant orange square on your screen.
-// 48 is a nice value atleast for me. the other 
+// 64 is a nice value atleast for me. the other rgb values im not so sure about
 
 #define TICK_NS    20000000ULL
 #define WAIT_TICKS 150  // 3s

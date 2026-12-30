@@ -5,9 +5,8 @@ tested on 23.0.0 on 20261201 (and up). not on 1.0.0 yet (spare me some time bruv
 
 <img width="1280" height="720" alt="nightx2" src="https://github.com/user-attachments/assets/83872590-076e-4230-a9ee-b8ca78cd45de" />
 
-
 > **DISCLAIMER:** this is ULTRA EXPERIMENTAL. if something goes wrong, it can cover system overlays, or hang the console OR EVEN BRICK YOUR CONSOLE. use it at your own risk. IM NOT RESPONSIBLE FOR ANY DAMAGE, FAILURE, HEADACHE, DISMEMBERMENT, ANXIETY OR ELSE.
-*hubieras estudiado*.
+*hubieras estudiado*. (not in reality, i've been testing and it works pretty fine actually, but still i wont be responsible for any bricked switch)
 
 ## what is this for
 
@@ -15,7 +14,7 @@ it warms and dims the screen so you can play at night without burning your eyes.
 
 this is not a regular homebrew nro: it is an `.nso` that kaiHEN starts at boot. `L + R + Down` turns the filter on and off.
 
-it is still **work in progress**. the tint shows up and the combo works, but a few things are unfinished (see known issues).
+it is still **work in progress**. the tint shows up and the combo works, but a few things are unfinished (see known issues) (<-- VERY IMPORTANT).
 
 ## usage
 
@@ -30,8 +29,8 @@ while the filter is on, it steps aside for a bit if you press HOME, capture, cha
 
 things that have already shown up, and should not be sold as “done”:
 
-- launching a Switch 1 LayeredFS games with the filter on ****WILL**** hung your console, forcing you to force restart.
-- video capture gets dissabled. while the filter is running the console cant record video (but screenshots works fine)
+- launching a Switch 1 LayeredFS games with the filter on ****WILL**** hang your console, forcing you to force restart.
+- video capture gets disabled. while the filter is running the console cant record video (but screenshots works fine)
 - some system layers do not show while the filter is on (changing volume or configuring HDR in settings)
 - in Switch 2 games the tint sometimes turns off and does not come back until you leave to the menu.
 

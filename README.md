@@ -1,11 +1,12 @@
 # nightx2
 
 *night filter for Switch 2 (as a kaiHEN plugin)*
-tested on 23.0.0 on 20261201 (and up). not on 1.0.0 yet (spare me some time bruv :sob:)
+tested on 23.0.0 on 20261201 (and up).
+YES, works on kaiHEN 1.0.0 
 
 <img width="1280" height="720" alt="nightx2" src="https://github.com/user-attachments/assets/83872590-076e-4230-a9ee-b8ca78cd45de" />
 
-> **DISCLAIMER:** this is ULTRA EXPERIMENTAL. if something goes wrong, it can cover system overlays, or hang the console OR EVEN BRICK YOUR CONSOLE. use it at your own risk. IM NOT RESPONSIBLE FOR ANY DAMAGE, FAILURE, HEADACHE, DISMEMBERMENT, ANXIETY OR ELSE.
+> **DISCLAIMER:** this is KINDA EXPERIMENTAL. if something goes wrong, it can cover system overlays, or hang the console OR EVEN BRICK YOUR CONSOLE. use it at your own risk. IM NOT RESPONSIBLE FOR ANY DAMAGE, FAILURE, HEADACHE, DISMEMBERMENT, ANXIETY OR ELSE.
 *hubieras estudiado*. (not in reality, i've been testing and it works pretty fine actually, but still i wont be responsible for any bricked switch)
 
 ## what is this for
